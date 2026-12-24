@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MonitoraSC: raios e chuva ao vivo</title>
+<meta name="description" content="Mapa independente com raios, radar de chuva e projeção de tempestades em Santa Catarina. Não é alerta oficial.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1433'/%3E%3Cpath d='M18 4 8 18h7l-2 10 11-15h-7z' fill='%23f7e463'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--up:#16224d;--ink:#f2f5ff;--dim:#aebade;--cy:#4fc1c6;--red:#ff6b57}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:minmax(0,1fr) 370px;background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif}
+h1,h2,.big{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:800;line-height:1.1;margin:0}
+h1{font-size:25px}h2{font-size:17px;margin:22px 0 8px}
+p{margin:4px 0}.dim{color:var(--dim)}
+#map{height:100%;background:#cfd6dc}
+.base{filter:saturate(.5) brightness(.96)}
+aside{overflow-y:auto;padding:18px}
+#live{display:flex;align-items:center;gap:8px;margin-top:8px;font-weight:500}
+#live i{width:10px;height:10px;border-radius:50%;background:var(--cy);flex:none}
+#live.bad i{background:var(--red)}
+#bar{height:3px;background:var(--up);margin-top:8px}#bar i{display:block;height:100%;width:0;background:var(--cy)}
+.box{background:var(--up);border-radius:12px;padding:14px;margin-top:14px}
+.big{font-size:30px;margin-top:8px}
+select,input,button{font:inherit;color:inherit;background:#22315f;border:0;border-radius:8px;min-height:42px;padding:6px 10px}
+select{width:100%}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+.cell{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;width:100%;text-align:left;background:var(--up);border-radius:12px;padding:12px;margin-bottom:8px}
+.cell:hover,.cell.on{background:#22315f}
+.cell svg{width:52px;height:52px}.cell b{font-size:16px}.cell span{display:block}
+.up{color:var(--red);font-weight:700}
+.tag{display:inline-block!important;border-radius:5px;padding:1px 7px;font-size:13px;font-weight:700;background:#0b1433}
+.t0{color:#8fe3a8}.t1{color:#f7e463}.t2{color:#ff9d8c}
+.main{background:var(--cy);color:#06202a;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{display:flex;align-items:center;gap:7px;background:var(--up);border-radius:8px;padding:9px 11px;cursor:pointer}
+.chips input{min-height:0;accent-color:var(--cy);margin:0}
+.key{display:grid;grid-template-columns:44px minmax(0,1fr);gap:9px 12px;align-items:center}
+details{margin-top:18px}summary{cursor:pointer;font-weight:700;padding:8px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.num{position:absolute;transform:translate(-50%,-50%);width:27px;height:27px;border-radius:50%;background:#0b1433;color:#fff;border:2px solid #fff;font:700 14px/23px "Red Hat Text",sans-serif;text-align:center}
+.num.rain{background:#00607f}
+.town{position:absolute;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:#fff;border:4px solid #0b1433}
+@media(max-width:760px){html,body{height:auto}body{display:block}#map{height:58vh}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+<div id="map"></div>
+<aside>
+  <h1>MonitoraSC</h1>
+  <p class="dim">Raios e chuva ao vivo em Santa Catarina. Projeto independente, sem ligação com a Defesa Civil.</p>
+  <div id="live" role="status"><i></i><span id="status">Conectando ao satélite…</span></div>
+  <div id="bar"><i></i></div>
+
+  <div class="box">
+    <label for="town">Minha cidade</label>
+    <select id="town"></select>
+    <div class="big" id="near">–</div>
+    <p class="dim" id="nearTxt">Buscando raios…</p>
+    <p id="nearRain"></p>
+  </div>
+
+  <div class="row" style="margin-top:14px"><button id="png" class="main">Salvar imagem (PNG)</button><button id="share" hidden>Compartilhar</button></div>
+  <p class="dim" id="pngTxt" role="status"></p>
+
+  <h2>Núcleos e para onde vão</h2>
+  <div id="cells"><p class="dim">Carregando os últimos minutos…</p></div>
+
+  <h2>Chuva forte e para onde vai</h2>
+  <div id="rains"><p class="dim">Buscando o radar…</p></div>
+
+  <h2>Mostrar no mapa</h2>
+  <div class="chips" id="layers">
+    <label><input type="checkbox" id="l-bolt" checked>Raios</label>
+    <label><input type="checkbox" id="l-heat" checked>Mancha</label>
+    <label><input type="checkbox" id="l-trail" checked>Rastro</label>
+    <label><input type="checkbox" id="l-proj" checked>Projeção dos raios</label>
+    <label><input type="checkbox" id="l-rain" checked>Projeção da chuva</label>
+    <label><input type="checkbox" id="l-radar">Radar de chuva</label>
+  </div>
+  <div id="radarBox" class="box" hidden>
+    <b id="radarTxt" role="status">Buscando radar…</b>
+    <svg viewBox="0 0 300 14" preserveAspectRatio="none" style="width:100%;height:14px;margin-top:8px;display:block;border-radius:4px" aria-hidden="true"><defs><linearGradient id="rg"><stop offset="0" stop-color="#88ddee"/><stop offset=".3" stop-color="#0077aa"/><stop offset=".5" stop-color="#004460"/><stop offset=".52" stop-color="#ffee00"/><stop offset=".75" stop-color="#ff8c00"/><stop offset="1" stop-color="#c10000"/></linearGradient></defs><rect width="300" height="14" fill="url(#rg)"/></svg>
+    <div style="display:flex;justify-content:space-between" class="dim"><span>chuva fraca</span><span>muito forte</span></div>
+    <p>Área em branco pode ser falta de radar, não só falta de chuva. O radar entra na projeção da chuva; na dos raios, ainda está em teste.</p>
+    <p class="dim">Dados de radar: <a href="https://www.rainviewer.com/" style="color:inherit">RainViewer</a>. Confira também: <a href="https://www.windy.com/pt/-Radar-meteorol%C3%B3gico-radar?radar,-27.789,-49.232,8,p:cities" target="_blank" rel="noopener" style="color:inherit">Windy</a> e <a href="https://sifap.defesacivil.sc.gov.br/radarsc/" target="_blank" rel="noopener" style="color:inherit">Defesa Civil de SC</a>.</p>
+  </div>
+
+  <h2>Como ler o mapa</h2>
+  <div class="key">
+    <svg viewBox="0 0 44 20"><path d="M12 10h20" stroke="#ff1fc7" stroke-width="4"/><circle cx="12" cy="10" r="5" fill="#ff1fc7"/><circle cx="32" cy="10" r="5" fill="#ff1fc7"/></svg><span>Um raio. Quanto mais apagado, mais antigo.</span>
+    <svg viewBox="0 0 44 20"><rect width="11" height="20" fill="#325ad2"/><rect x="11" width="11" height="20" fill="#1eaa5a"/><rect x="22" width="11" height="20" fill="#e1d732"/><rect x="33" width="11" height="20" fill="#f58c1e"/></svg><span>Concentração de raios em 15 min, de poucos (azul) a muitos (laranja). Não é chuva nem radar.</span>
+    <svg viewBox="0 0 44 20"><path d="M3 15Q20 14 41 5" fill="none" stroke="#ff8c00" stroke-width="6"/></svg><span>Por onde o núcleo passou.</span>
+    <svg viewBox="0 0 44 20"><path d="M3 4h20v12H3z" fill="none" stroke="#19e619" stroke-width="2.5"/><path d="M3 1h38v18H3z" fill="none" stroke="#ff8c00" stroke-width="2.5"/></svg><span>Onde o núcleo de raios (1, 2, 3) pode estar em até 15 min (verde) e 30 min (laranja), contando a margem de erro. Quanto mais largo, menos certeza.</span>
+    <svg viewBox="0 0 44 20"><path d="M3 3h38v14H3z" fill="none" stroke="#fff" stroke-width="4"/><path d="M3 3h38v14H3z" fill="none" stroke="#0086b3" stroke-width="2.5" stroke-dasharray="5 3"/></svg><span>Onde a chuva forte (A, B, C) pode estar em até 30 min.</span>
+  </div>
+
+  <h2>Quanto confiar na projeção</h2>
+  <p>Ela combina o movimento do próprio núcleo, o dos núcleos vizinhos e o vento a 3 km de altura. Foi conferida em 7 tempestades reais em SC, de 30/11 a 18/12/2026:</p>
+  <p><b>15 minutos:</b> erro típico de 6 km.<br><b>30 minutos:</b> erro típico de 10 km; em 1 de cada 5 casos passou de 18 km.</p>
+  <p>O núcleo ficou dentro do polígono verde em 8 de cada 10 casos e do laranja em 7 de cada 10.</p>
+  <p class="dim">Isso vale para núcleos que continuaram ativos. Cerca de metade perdeu força ou não pôde mais ser seguida em 30 minutos, e núcleos novos podem nascer fora da rota.</p>
+  <p id="check" class="dim"></p>
+  <p><b>Chuva em 30 minutos:</b> erro típico de 5 a 6 km nas áreas que deu para acompanhar até o fim.</p>
+  <div class="box">
+    <b>Teste em andamento: radar no cálculo dos raios</b>
+    <p id="score" class="dim"></p>
+    <button id="copyScore">Copiar placar</button>
+    <p id="copyTxt" class="dim" role="status"></p>
+  </div>
+
+  <details>
+    <summary>Período e tempestades passadas</summary>
+    <p><label for="win">Quanto tempo mostrar</label><select id="win"><option value="15">15 minutos</option><option value="30" selected>30 minutos</option><option value="60">60 minutos</option></select></p>
+    <p><label for="end">Rever até a data e hora</label></p>
+    <div class="row"><input type="datetime-local" id="end"><button id="go">Rever</button><button id="now">Voltar ao vivo</button></div>
+  </details>
+  <p class="dim" style="margin-top:18px"><b>Não é alerta oficial.</b> A projeção é uma estimativa e pode errar. Em risco, siga a Defesa Civil (199). Dados: satélite GOES-19 (NOAA), que não separa raio no solo de raio dentro da nuvem; vento do Open-Meteo; radar do RainViewer.</p>
+</aside>
+
+<script type="module">
+import h5wasm from "https://cdn.jsdelivr.net/npm/h5wasm@0.8.1/dist/esm/hdf5_hl.js";
+
+const AWS = "https://noaa-goes19.s3.amazonaws.com/";
+const GCS = "https://storage.googleapis.com/storage/v1/b/gcp-public-data-goes-19/o";
+const BOX = {s:-34, n:-22, w:-57, e:-43};
+const TOWNS = [["Alfredo Wagner",-27.70,-49.33],["Araranguá",-28.93,-49.49],["Balneário Camboriú",-26.99,-48.63],["Biguaçu",-27.49,-48.66],["Blumenau",-26.92,-49.07],["Braço do Norte",-28.27,-49.17],["Brusque",-27.10,-48.92],["Caçador",-26.78,-51.01],["Campos Novos",-27.40,-51.22],["Canoinhas",-26.18,-50.39],["Caxias do Sul",-29.17,-51.18],["Chapecó",-27.10,-52.62],["Concórdia",-27.23,-52.03],["Criciúma",-28.68,-49.37],["Curitiba",-25.43,-49.27],["Curitibanos",-27.28,-50.58],["Erechim",-27.63,-52.27],["Florianópolis",-27.60,-48.55],["Garopaba",-28.02,-48.61],["Imbituba",-28.24,-48.67],["Itajaí",-26.91,-48.66],["Ituporanga",-27.41,-49.60],["Jaraguá do Sul",-26.49,-49.07],["Joaçaba",-27.17,-51.50],["Joinville",-26.30,-48.85],["Lages",-27.82,-50.33],["Laguna",-28.48,-48.78],["Mafra",-26.11,-49.81],["Palhoça",-27.64,-48.67],["Paranaguá",-25.52,-48.51],["Passo Fundo",-28.26,-52.41],["Pato Branco",-26.23,-52.67],["Porto Alegre",-30.03,-51.23],["Rio do Sul",-27.21,-49.64],["Santa Maria",-29.68,-53.81],["Santo Amaro da Imperatriz",-27.69,-48.78],["São Bento do Sul",-26.25,-49.38],["São Joaquim",-28.29,-49.93],["São José",-27.61,-48.63],["São Miguel do Oeste",-26.73,-53.52],["Tijucas",-27.24,-48.63],["Torres",-29.34,-49.73],["Tubarão",-28.47,-49.01],["Urubici",-28.01,-49.59],["Vacaria",-28.51,-50.94],["Videira",-27.01,-51.15],["Xanxerê",-26.88,-52.40]].map(([name,lat,lon]) => ({name,lat,lon}));
+const $ = id => document.getElementById(id);
+const store = { get(k){ try{ return localStorage.getItem("raios-"+k); }catch{ return null; } }, set(k,v){ try{ localStorage.setItem("raios-"+k,v); }catch{} } };
+
+/* ---------- mapa ---------- */
+const map = L.map("map",{preferCanvas:true,zoomControl:false}).setView([-27.8,-49.4],8);
+L.control.zoom({zoomInTitle:"Aproximar",zoomOutTitle:"Afastar"}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",{attribution:"Mapa: Esri · Raios: NOAA GOES-19",maxZoom:14,className:"base",crossOrigin:"anonymous"}).addTo(map);
+map.createPane("heat").style.zIndex = 350;
+map.createPane("radar").style.zIndex = 340;
+const layer = L.layerGroup().addTo(map);
+const Bolt = L.CircleMarker.extend({
+  _updatePath(){
+    if(!this._renderer._drawing) return;
+    const ctx = this._renderer._ctx, {x,y} = this._point, o = this.options;
+    ctx.save(); ctx.globalAlpha = o.fillOpacity;
+    for(const [col,w,r] of [["#3a0a35",3.5,3],[o.fillColor,1.8,2.1]]){
+      ctx.fillStyle = ctx.strokeStyle = col; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(x-3,y); ctx.lineTo(x+3,y); ctx.stroke();
+      for(const dx of [-3,3]){ ctx.beginPath(); ctx.arc(x+dx,y,r,0,7); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+});
+
+/* ---------- dados ---------- */
+const cache = new Map();
+let all = [], flashes = [], cells = [], endT = 0, busy = false, again = false, FS, selected = null, netError = "";
+const pad = (n,l=2) => String(n).padStart(l,"0");
+function hourPrefix(t){
+  const d = new Date(t), doy = Math.floor((t - Date.UTC(d.getUTCFullYear(),0,1))/864e5)+1;
+  return `GLM-L2-LCFA/${d.getUTCFullYear()}/${pad(doy,3)}/${pad(d.getUTCHours())}/`;
+}
+function keyTime(k){
+  const m = k.match(/_s(\d{4})(\d{3})(\d{2})(\d{2})(\d{2})/);
+  return Date.UTC(+m[1],0,1) + (+m[2]-1)*864e5 + (+m[3])*36e5 + (+m[4])*6e4 + (+m[5])*1e3;
+}
+async function get(url){
+  const r = await fetch(url,{signal:AbortSignal.timeout(20000)});
+  if(!r.ok) throw new Error("HTTP " + r.status);
+  return r;
+}
+// tenta a cópia da Amazon e, se falhar, a do Google
+async function listHour(p){
+  try{
+    const xml = new DOMParser().parseFromString(await (await get(`${AWS}?list-type=2&prefix=${p}`)).text(),"application/xml");
+    return [...xml.getElementsByTagName("Key")].map(e => e.textContent);
+  }catch{
+    return ((await (await get(`${GCS}?prefix=${p}&fields=items(name)&maxResults=1000`)).json()).items || []).map(i => i.name);
+  }
+}
+async function readFile(key){
+  if(cache.has(key)) return cache.get(key);
+  let buf;
+  try{ buf = await (await get(AWS+key)).arrayBuffer(); }
+  catch{ buf = await (await get(`${GCS}/${encodeURIComponent(key)}?alt=media`)).arrayBuffer(); }
+  const name = key.split("/").pop(), t = keyTime(key), out = [];
+  FS.writeFile(name, new Uint8Array(buf));
+  let f;
+  try{
+    f = new h5wasm.File(name,"r");
+    const lat = f.get("flash_lat").value, lon = f.get("flash_lon").value, q = f.get("flash_quality_flag").value;
+    for(let i=0;i<lat.length;i++)
+      if(q[i]===0 && lat[i]>BOX.s && lat[i]<BOX.n && lon[i]>BOX.w && lon[i]<BOX.e) out.push({lat:lat[i],lon:lon[i],t});
+  } finally { if(f) f.close(); FS.unlink(name); }
+  cache.set(key,out);
+  return out;
+}
+async function load(){
+  if(busy){ again = true; return; }
+  busy = true;
+  try{
+    const past = $("end").value, target = past ? new Date(past).getTime() : Date.now(), t0 = target - Math.max(30,$("win").value)*6e4;
+    FS = FS || (await h5wasm.ready).FS;
+    let keys = [];
+    for(let h = Math.floor(t0/36e5)*36e5; h <= target; h += 36e5) keys.push(...await listHour(hourPrefix(h)));
+    keys = keys.filter(k => keyTime(k) >= t0 && keyTime(k) <= target);
+    if(!keys.length) throw new Error("sem dados do satélite nesse período");
+    const todo = keys.filter(k => !cache.has(k)).reverse();
+    let next = 0, done = 0, failed = 0;
+    await Promise.all(Array.from({length:6}, async () => {
+      while(next < todo.length){
+        const k = todo[next++];
+        try{ await readFile(k); }catch(e){ failed++; console.warn(k,e); }
+        done++;
+        if(todo.length > 8){ $("bar").firstElementChild.style.width = 100*done/todo.length+"%"; $("status").textContent = `Baixando dados: ${done} de ${todo.length}`; }
+      }
+    }));
+    const have = keys.filter(k => cache.has(k));
+    if(!have.length) throw new Error("não consegui ler os arquivos do satélite");
+    await loadWind(target, !!past);
+    all = [...cache].filter(([k]) => keyTime(k) <= target).flatMap(([,v]) => v);
+    flashes = all.filter(p => p.t >= t0);
+    for(const k of cache.keys()) if(keyTime(k) < t0-10*6e4 || keyTime(k) > target) cache.delete(k);
+    endT = past ? target : keyTime(have[have.length-1]) + 2e4;
+    netError = failed ? `${failed} arquivos faltando` : "";
+    draw();
+  }catch(e){ console.error(e); netError = e.message; }
+  finally{
+    busy = false; $("bar").firstElementChild.style.width = 0; tick();
+    if(again){ again = false; load(); }
+  }
+}
+function tick(){
+  if(busy && !endT) return;
+  const past = $("end").value, age = Math.round((Date.now()-endT)/1000);
+  let txt, bad = !!netError;
+  if(!endT) txt = "Sem dados";
+  else if(past) txt = "Revendo até " + new Date(endT).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"});
+  else if(age > 240){ bad = true; txt = `Dados parados há ${Math.round(age/60)} min`; }
+  else txt = `Ao vivo, dados de ${age < 90 ? Math.max(age,0)+" s" : Math.round(age/60)+" min"} atrás`;
+  $("status").textContent = txt + (netError ? ` (${netError}; tentando de novo)` : "");
+  $("live").classList.toggle("bad",bad);
+}
+
+/* ---------- vento em 700 hPa (cerca de 3 km de altura) ---------- */
+let wind = null, windKey = "", windTry = 0;
+async function loadWind(target, past){
+  const key = (past ? "p" : "v") + Math.floor(target/36e5);
+  if(key === windKey || Date.now()-windTry < 6e4 && !past) return;
+  windTry = Date.now();
+  const la = [], lo = [], day = t => new Date(t).toISOString().slice(0,10);
+  for(let a=-30.5;a<=-25;a+=1.5) for(let o=-54.5;o<=-47;o+=1.5){ la.push(a); lo.push(o); }
+  const old = past && Date.now()-target > 864e5;
+  const url = (old ? "https://historical-forecast-api.open-meteo.com/v1/forecast" : "https://api.open-meteo.com/v1/forecast")
+    + `?latitude=${la}&longitude=${lo}&hourly=wind_speed_700hPa,wind_direction_700hPa&wind_speed_unit=kmh&timezone=UTC`
+    + (old ? `&start_date=${day(target)}&end_date=${day(target+36e5)}` : "&past_days=1&forecast_days=2");
+  try{
+    const r = await (await get(url)).json();
+    wind = r.map((p,i) => ({lat:la[i], lon:lo[i], t0:Date.parse(p.hourly.time[0]+"Z"), s:p.hourly.wind_speed_700hPa, d:p.hourly.wind_direction_700hPa}));
+    windKey = key;
+  }catch(e){ console.warn("vento",e); if(past) wind = null; }
+}
+function windAt(c,T){ // km por minuto
+  if(!wind) return null;
+  let s = 0, x = 0, y = 0;
+  for(const p of wind){
+    const i = Math.round((T-p.t0)/36e5); if(p.s[i] == null || p.d[i] == null) continue;
+    const w = 1/(dist(p,c)**2+400), a = p.d[i]*Math.PI/180, k = p.s[i]/60*w;
+    s += w; x -= k*Math.sin(a); y -= k*Math.cos(a);
+  }
+  return s ? {x:x/s, y:y/s} : null;
+}
+
+/* ---------- núcleos ---------- */
+const KY = 111.2, kx = lat => KY*Math.cos(lat*Math.PI/180);
+const vec = (a,b) => ({x:(b.lon-a.lon)*kx((a.lat+b.lat)/2), y:(b.lat-a.lat)*KY});
+const dist = (a,b) => { const v = vec(a,b); return Math.hypot(v.x,v.y); };
+const centroid = p => ({lat:p.reduce((s,q)=>s+q.lat,0)/p.length, lon:p.reduce((s,q)=>s+q.lon,0)/p.length});
+const DIRS = ["norte","nordeste","leste","sudeste","sul","sudoeste","oeste","noroeste"];
+const bearing = v => (Math.atan2(v.x,v.y)*180/Math.PI+360)%360;
+const dirName = v => DIRS[Math.round(bearing(v)/45)%8];
+
+const M = 6e4, R = 20;
+const span = (a,b) => all.filter(p => p.t >= a && p.t < b);
+const move = (p,v,m) => ({lat:p.lat+v.y*m/KY, lon:p.lon+v.x*m/kx(p.lat)});
+function shift(P,c,min){ // centro dos raios num raio de 20 km
+  let near = [];
+  for(let i=0;i<6;i++){
+    near = P.filter(p => dist(p,c) < R); if(near.length < min) return null;
+    const d = centroid(near), done = dist(d,c) < .3; c = d; if(done) break;
+  }
+  return {...c, n:near.length};
+}
+function walk(T,c,dir,n){ // segue o núcleo em passos de 5 min, para trás ou para a frente
+  const pts = [{...c,m:-2.5}]; let g = c, v = {x:0,y:0};
+  for(let i=1;i<=n;i++){
+    const mid = -2.5+dir*5*i, e = move(g,v,1), q = shift(span(T+(mid-2.5)*M,T+(mid+2.5)*M),e,3);
+    if(!q || dist(q,e) > 12) break;
+    const d = vec(g,q); v = i===1 ? d : {x:(v.x+d.x)/2, y:(v.y+d.y)/2};
+    g = q; pts.push({...q,m:mid});
+  }
+  return pts;
+}
+function fit(pts){
+  const n = pts.length; if(n < 3) return null;
+  const mt = pts.reduce((s,p)=>s+p.m,0)/n, mc = centroid(pts); let d = 0, x = 0, y = 0;
+  for(const p of pts){ const e = vec(mc,p), t = p.m-mt; d += t*t; x += t*e.x; y += t*e.y; }
+  return {x:x/d, y:y/d};
+}
+function findCells(){
+  const T = endT, recent = span(T-5*M,T).filter(p => p.lat > -30.3 && p.lat < -25.2 && p.lon > -54.5 && p.lon < -47), out = [];
+  let pool = recent;
+  for(let z=0; z<25 && out.length<10 && pool.length>=6; z++){
+    const bins = new Map();
+    for(const p of pool){ const k = Math.round(p.lat/.12)+","+Math.round(p.lon/.12); if(!bins.has(k)) bins.set(k,[]); bins.get(k).push(p); }
+    const seed = centroid([...bins.values()].reduce((a,b) => b.length>a.length ? b : a)), c = shift(recent,seed,6);
+    pool = pool.filter(p => dist(p,seed) > R && (!c || dist(p,c) > R));
+    if(c && out.every(o => dist(o,c) > R*1.25)) out.push(c);
+  }
+  for(const c of out){ c.pts = walk(T,c,-1,4); c.own = fit(c.pts); c.w = windAt(c,T); }
+  // pesos escolhidos e conferidos no teste com tempestades passadas
+  for(const c of out){
+    let s = c.w ? 8 : 0, x = c.w ? 8*c.w.x : 0, y = c.w ? 8*c.w.y : 0, others = 0;
+    for(const o of out) if(o !== c && o.own){ const k = Math.exp(-((dist(o,c)/150)**2))*Math.min(o.n,40); others += k; s += k; x += k*o.own.x; y += k*o.own.y; }
+    const nb = c.w || others > 3 ? {x:x/s, y:y/s} : null;
+    const mix = (...a) => a.reduce((v,[k,u]) => ({x:v.x+k*u.x, y:v.y+k*u.y}),{x:0,y:0});
+    c.v = c.w ? (c.own ? mix([.25,c.own],[.25,nb],[.5,c.w]) : mix([.5,nb],[.5,c.w])) : c.own ? (nb ? mix([.5,c.own],[.45,nb]) : mix([.9,c.own])) : nb;
+    const gap = c.own && c.w ? Math.hypot(c.own.x-c.w.x, c.own.y-c.w.y)*60 : 99;
+    c.conf = gap < 20 ? 0 : gap < 40 ? 1 : 2;
+    c.rate = c.n/5; c.trend = c.pts.length > 1 ? c.n/c.pts[1].n : 1;
+    if(c.v){ c.kmh = Math.hypot(c.v.x,c.v.y)*60; c.o = move(c,c.v,2.5); if(c.kmh < 5){ c.v = null; c.slow = true; } }
+  }
+  return out.sort((a,b) => b.n-a.n);
+}
+
+/* confere as projeções desta sessão e compara, sem mostrar no mapa, o cálculo atual com o que usa radar */
+const snaps = [], errs = [];
+const median = (a,p=.5) => [...a].sort((x,y)=>x-y)[Math.floor((a.length-1)*p)];
+const km = v => v.toFixed(1).replace(".",",")+" km";
+function readScore(){ try{ const a = JSON.parse(store.get("placar") || "[]"); return Array.isArray(a) ? a : []; }catch{ return []; } }
+function selfCheck(){
+  if($("end").value) return;
+  const last = snaps[snaps.length-1];
+  if(!last || endT-last.T >= 5*M) snaps.push({T:endT, cells:cells.filter(c => c.v).map(c => {
+    const f = frames[2]; let mix = null;
+    if(c.w && f && endT-f.t < 20*M){
+      const r = rainMotion(...toPx(move(c,c.v,(f.t-(endT-2.5*M))/M)));
+      if(r) mix = {x:.5*r.x+.5*c.v.x, y:.5*r.y+.5*c.v.y};
+    }
+    return {lat:c.lat, lon:c.lon, v:c.v, mix};
+  })});
+  const add = [];
+  for(const s of snaps) for(const L of [15,30]){
+    const age = endT-s.T; if(s[L] || age < L*M) continue;
+    s[L] = true; if(age > (L+4)*M) continue;
+    for(const c of s.cells){
+      const f = walk(s.T,{lat:c.lat,lon:c.lon},1,L/5); if(f.length !== L/5+1) continue;
+      const e = dist(move(c,c.v,L),f[L/5]);
+      if(L === 15) errs.push(e);
+      if(c.mix){ const d = new Date(s.T); add.push([`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`,L,+e.toFixed(1),+dist(move(c,c.mix,L),f[L/5]).toFixed(1)]); }
+    }
+  }
+  while(snaps.length && snaps[0][30]) snaps.shift();
+  if(add.length) store.set("placar",JSON.stringify([...readScore(),...add].slice(-4000)));
+  $("check").textContent = errs.length ? `Conferência ao vivo desde que você abriu a página: ${errs.length} ${errs.length===1?"projeção":"projeções"} de 15 min, erro típico de ${Math.max(1,Math.round(median(errs)))} km.` : "Conferência ao vivo: começa após uns 15 minutos com a página aberta.";
+  showScore();
+}
+function scoreLine(a,L){
+  const x = a.filter(r => r[1] === L); if(!x.length) return "";
+  return `${L} min: atual ${km(median(x.map(r=>r[2])))}, com radar ${km(median(x.map(r=>r[3])))} (${x.length} ${x.length===1?"caso":"casos"}, ${new Set(x.map(r=>r[0])).size} ${new Set(x.map(r=>r[0])).size===1?"dia":"dias"})`;
+}
+function showScore(){
+  const a = readScore();
+  $("score").textContent = a.length ? "Erro típico em "+[15,30].map(L => scoreLine(a,L)).filter(Boolean).join(". Em ")+"." : "Ainda sem casos. O placar começa cerca de 15 minutos depois de a página encontrar um núcleo de raios com radar em cima. Ele fica guardado neste navegador.";
+}
+function scoreText(){
+  const a = readScore(), out = ["Placar: cálculo atual x cálculo com radar"];
+  for(const d of ["total",...new Set(a.map(r=>r[0]))]) for(const L of [15,30]){
+    const x = a.filter(r => r[1] === L && (d === "total" || r[0] === d)); if(!x.length) continue;
+    const A = x.map(r=>r[2]), B = x.map(r=>r[3]);
+    out.push(`${d} | ${L} min | ${x.length} casos | atual ${km(median(A))} (80%: ${km(median(A,.8))}) | radar ${km(median(B))} (80%: ${km(median(B,.8))}) | radar melhor em ${x.filter(r=>r[3]<r[2]).length}, pior em ${x.filter(r=>r[3]>r[2]).length}`);
+  }
+  return out.length > 1 ? out.join("\n") : "";
+}
+// minutos até passar perto de um ponto (só até 30, o prazo que foi testado)
+function eta(c,p,wide = 15){
+  if(!c.v) return null;
+  const d = vec(c.o,p), s = Math.hypot(c.v.x,c.v.y), along = (d.x*c.v.x+d.y*c.v.y)/s, side = Math.abs(d.x*c.v.y-d.y*c.v.x)/s, min = along/s;
+  return min > 3 && min <= 30 && side < wide ? min : null;
+}
+function place(c){
+  const t = TOWNS.reduce((a,b) => dist(b,c)<dist(a,c) ? b : a), d = dist(t,c);
+  return d < 12 ? "Sobre a região de "+t.name : `${Math.round(d)} km a ${dirName(vec(t,c))} de ${t.name}`;
+}
+
+/* ---------- desenho ---------- */
+function heatmap(){
+  const pts = flashes.filter(p => p.t >= endT-9e5);
+  if(!pts.length) return;
+  const W = 900, merc = a => Math.log(Math.tan(Math.PI/4+a*Math.PI/360))*180/Math.PI;
+  const k = W/(BOX.e-BOX.w), top = merc(BOX.n), H = Math.round((top-merc(BOX.s))*k), grid = new Float32Array(W*H), R = 18, S = 7;
+  for(const p of pts){
+    const cx = Math.round((p.lon-BOX.w)*k), cy = Math.round((top-merc(p.lat))*k);
+    for(let y=Math.max(0,cy-R); y<Math.min(H,cy+R+1); y++) for(let x=Math.max(0,cx-R); x<Math.min(W,cx+R+1); x++)
+      grid[y*W+x] += Math.exp(-((x-cx)**2+(y-cy)**2)/(2*S*S));
+  }
+  const lv = [[.15,50,90,210,0],[.7,50,90,210,110],[2.5,30,170,90,135],[7,90,200,70,150],[18,225,215,50,165],[45,245,140,30,180]];
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const ctx = c.getContext("2d"), img = ctx.createImageData(W,H);
+  for(let i=0;i<grid.length;i++){
+    const g = grid[i]; if(g < lv[0][0]) continue;
+    let j = lv.length-1; while(g < lv[j][0]) j--;
+    const a = lv[j], b = lv[j+1] || a, f = b===a ? 0 : Math.log(g/a[0])/Math.log(b[0]/a[0]);
+    for(let q=0;q<4;q++) img.data[i*4+q] = a[q+1]+(b[q+1]-a[q+1])*f;
+  }
+  ctx.putImageData(img,0,0);
+  L.imageOverlay(c.toDataURL(),[[BOX.s,BOX.w],[BOX.n,BOX.e]],{pane:"heat"}).addTo(layer);
+}
+const mark = (p,cls,txt) => L.marker([p.lat,p.lon],{icon:L.divIcon({className:"",iconSize:[0,0],html:`<div class="${cls}">${txt}</div>`}),interactive:false,zIndexOffset:cls.includes("rain") ? -1000 : 0}).addTo(layer);
+function draw(){
+  layer.clearLayers();
+  cells = findCells(); findRains(); selfCheck();
+  if($("l-heat").checked) heatmap();
+  if($("l-bolt").checked) for(const p of flashes.filter(p => p.t >= endT-$("win").value*6e4).sort((a,b)=>a.t-b.t)){
+    const age = (endT-p.t)/6e4;
+    new Bolt([p.lat,p.lon],{radius:6,fillColor:age<10?"#ff1fc7":"#9b2f8f",fillOpacity:age<5?1:age<10?.8:age<20?.45:.25,interactive:false}).addTo(layer);
+  }
+  const line = (pts,o) => L.polyline(pts,{interactive:false,opacity:1,...o}).addTo(layer);
+  cells.forEach((c,i) => {
+    if($("l-trail").checked && c.pts.length > 1) line([c,...c.pts.slice(1)].map(p=>[p.lat,p.lon]),{color:"#ff8c00",weight:7});
+    if(c.v){
+      const s = Math.hypot(c.v.x,c.v.y), ux = c.v.x/s, uy = c.v.y/s;
+      const at = (km,side) => [c.o.lat+(uy*km+ux*side)/KY, c.o.lon+(ux*km-uy*side)/kx(c.o.lat)];
+      const W0 = 9, HW = [[10,14],[11,20],[12,21]][c.conf];
+      if($("l-proj").checked) for(const [min,col,w,ex] of [[30,"#ff8c00",HW[1],12],[15,"#19e619",HW[0],8]])
+        L.polygon([at(-8,W0),at(s*min+ex,w),at(s*min+ex,-w),at(-8,-W0)],{color:col,weight:2.5,fill:false,interactive:false}).addTo(layer);
+      const tip = Math.max(s*20,14);
+      for(const [col,w] of [["#fff",8],["#0b1433",4]]){ line([at(0,0),at(tip,0)],{color:col,weight:w}); line([at(tip-6,5),at(tip,0),at(tip-6,-5)],{color:col,weight:w}); }
+    }
+    mark(c.o || c,"num",i+1);
+  });
+  if($("l-rain").checked) rains.forEach((c,i) => {
+    if(c.v){
+      const sp = Math.hypot(c.v.x,c.v.y), ux = c.v.x/sp, uy = c.v.y/sp;
+      const at = (k,side) => [c.o.lat+(uy*k+ux*side)/KY, c.o.lon+(ux*k-uy*side)/kx(c.o.lat)];
+      const area = [at(-8,8),at(sp*30+9,12),at(sp*30+9,-12),at(-8,-8)];
+      L.polygon(area,{color:"#fff",weight:5,opacity:.8,fill:false,interactive:false}).addTo(layer);
+      L.polygon(area,{color:"#0086b3",weight:2.5,dashArray:"7 5",fill:false,interactive:false}).addTo(layer);
+      const tip = Math.max(sp*20,14);
+      for(const [col,w] of [["#fff",7],["#00607f",3.5]]){ line([at(0,0),at(tip,0)],{color:col,weight:w}); line([at(tip-5,4),at(tip,0),at(tip-5,-4)],{color:col,weight:w}); }
+    }
+    mark(c.o,"num rain","ABCDEF"[i]);
+  });
+  mark(town(),"town","");
+  panel();
+}
+const town = () => TOWNS.find(t => t.name === $("town").value);
+function panel(){
+  $("cells").innerHTML = cells.map((c,i) => {
+    const route = TOWNS.map(t => [t.name,eta(c,t)]).filter(r => r[1]!==null).sort((a,b)=>a[1]-b[1]).slice(0,3);
+    const head = c.v ? `Indo para ${dirName(c.v)} a ${Math.round(c.kmh/5)*5} km/h` : c.slow ? "Quase parado" : "Rumo ainda incerto";
+    const conf = c.v ? `<span class="tag t${c.conf}">Confiança ${["boa","média","baixa"][c.conf]}</span>` : "";
+    const life = `Nos testes, ${c.n < 15 ? 2 : c.n < 40 ? 4 : 6} em cada 10 núcleos com essa força seguiam ativos 30 min depois`;
+    const trend = c.trend > 1.4 ? '<span class="up">Raios aumentando</span>' : c.trend < .7 ? '<span class="dim">Raios diminuindo</span>' : "";
+    const icon = c.v ? `<path transform="rotate(${bearing(c.v).toFixed(0)} 26 26)" d="M26 9l10 15h-6v18h-8V24h-6z" fill="#f7e463"/>` : `<circle cx="26" cy="26" r="6" fill="#aebade"/>`;
+    return `<button class="cell${selected===i?" on":""}" data-i="${i}"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="25" fill="#0b1433"/>${icon}</svg><span><b>${i+1}. ${head}</b>${conf}<span>${place(c)}</span><span class="dim">${c.rate < 1 ? "Menos de 1 raio" : "Cerca de "+Math.round(c.rate)+(Math.round(c.rate)===1?" raio":" raios")} por minuto</span>${life ? `<span class="dim">${life}</span>` : ""}${trend}${route.length ? `<span>No caminho: ${route.map(r=>`${r[0]} (~${Math.max(5,Math.round(r[1]/5)*5)} min)`).join(", ")}</span>` : ""}</span></button>`;
+  }).join("") + (cells.length && !wind ? '<p class="dim">Sem dados de vento agora: a projeção está menos precisa.</p>' : "") || `<p class="dim">${flashes.length ? "Há raios isolados, mas nenhum núcleo concentrado agora." : "Nenhum raio detectado na região nesse período."}</p>`;
+  $("rains").innerHTML = rains.map((c,i) => {
+    const route = TOWNS.map(t => [t.name,eta(c,t,12)]).filter(r => r[1]!==null).sort((a,b)=>a[1]-b[1]).slice(0,3);
+    const icon = c.v ? `<path transform="rotate(${bearing(c.v).toFixed(0)} 26 26)" d="M26 9l10 15h-6v18h-8V24h-6z" fill="#4fc1c6"/>` : `<circle cx="26" cy="26" r="6" fill="#aebade"/>`;
+    return `<button class="cell" data-i="${i}"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="25" fill="#0b1433"/>${icon}</svg><span><b>${"ABCDEF"[i]}. ${c.v ? `Indo para ${dirName(c.v)} a ${Math.round(c.kmh/5)*5} km/h` : c.kmh ? "Quase parada" : "Rumo ainda incerto"}</b><span>${place(c.o)}</span>${route.length ? `<span>No caminho: ${route.map(r=>`${r[0]} (~${Math.max(5,Math.round(r[1]/5)*5)} min)`).join(", ")}</span>` : ""}</span></button>`;
+  }).join("") || `<p class="dim">${rainMsg || "Nenhuma área de chuva forte vista pelo radar agora."}</p>`;
+  const t = town(), wetEta = rains.map((c,i) => ["ABCDEF"[i],eta(c,t,12)]).filter(r => r[1]!==null).sort((a,b)=>a[1]-b[1])[0];
+  $("nearRain").textContent = wetEta ? `A chuva forte ${wetEta[0]} pode chegar perto de ${t.name} em ~${Math.max(5,Math.round(wetEta[1]/5)*5)} min.` : "";
+  const recent = flashes.filter(p => p.t >= endT-6e5);
+  if(!recent.length){ $("near").textContent = "Sem raios"; $("nearTxt").textContent = "Nenhum detectado na região em 10 minutos."; return; }
+  const p = recent.reduce((a,b) => dist(b,t)<dist(a,t) ? b : a), d = dist(p,t);
+  $("near").textContent = d < 10 ? "Menos de 10 km" : Math.round(d)+" km";
+  const come = cells.map((c,i)=>[i+1,eta(c,t)]).filter(r=>r[1]!==null).sort((a,b)=>a[1]-b[1])[0];
+  $("nearTxt").textContent = `Raio mais próximo de ${t.name} em 10 min${d < 10 ? "" : ", a "+dirName(vec(t,p))}. ` +
+    (come ? `O núcleo ${come[0]} pode passar perto em ~${Math.max(5,Math.round(come[1]/5)*5)} min.` : "Nenhum núcleo rastreado aponta para a cidade nos próximos 30 min; isso não garante que não haja raios.") +
+    (d < 15 ? " Fique em local fechado." : "");
+}
+
+/* ---------- movimento da chuva, lido das imagens do RainViewer ---------- */
+const NZ = 128, txx = lon => (lon+180)/360*NZ, tyy = lat => { const r = lat*Math.PI/180; return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*NZ; };
+const TX0 = Math.floor(txx(-54.5)), TX1 = Math.floor(txx(-47)), TY0 = Math.floor(tyy(-25)), TY1 = Math.floor(tyy(-30.5));
+const RW = (TX1-TX0+1)*256, RH = (TY1-TY0+1)*256;
+const toPx = c => [(txx(c.lon)-TX0)*256, (tyy(c.lat)-TY0)*256];
+const toGeo = (x,y) => ({lon:(x/256+TX0)/NZ*360-180, lat:Math.atan(Math.sinh(Math.PI*(1-2*(y/256+TY0)/NZ)))*180/Math.PI});
+// cor da imagem -> intensidade de 1 a 16 (10 ou mais = chuva forte)
+const level = (r,g,b) => r>200&&b>200 ? 16 : b>90&&r>g ? 0 : r>=150&&b<90 ? (r<250 ? 15 : Math.min(14.7,10+(238-g)/50)) : b>=g ? Math.max(1,Math.min(9.5,1+(238-b)/19)) : 0;
+let frames = [], rains = [], rainFor = 0, rainMsg = "Buscando o radar…", framesBusy = false;
+async function loadFrames(){
+  if(framesBusy || $("end").value) return;
+  framesBusy = true;
+  try{
+    const j = await (await get("https://api.rainviewer.com/public/weather-maps.json")).json(), next = [];
+    for(const f of j.radar.past.slice(-3)){
+      const have = frames.find(o => o.t === f.time*1e3);
+      if(have){ next.push(have); continue; }
+      const c = document.createElement("canvas"); c.width = RW; c.height = RH;
+      const x = c.getContext("2d",{willReadFrequently:true}), jobs = [];
+      for(let i=TX0;i<=TX1;i++) for(let k=TY0;k<=TY1;k++) jobs.push((async () => {
+        const b = await createImageBitmap(await (await get(`${j.host}${f.path}/256/7/${i}/${k}/2/0_0.png`)).blob());
+        x.drawImage(b,(i-TX0)*256,(k-TY0)*256); b.close();
+      })());
+      await Promise.all(jobs);
+      const q = x.getImageData(0,0,RW,RH).data, a = new Float32Array(RW*RH);
+      for(let i=0;i<a.length;i++) if(q[i*4+3] > 200) a[i] = level(q[i*4],q[i*4+1],q[i*4+2]);
+      next.push({t:f.time*1e3,a});
+    }
+    frames = next; rainMsg = "";
+  }catch(e){ console.warn("chuva",e); rainMsg = "Radar sem resposta agora. Tentando de novo."; }
+  finally{ framesBusy = false; }
+  if(endT) draw();
+}
+// deslocamento que melhor encaixa o recorte de 26 km de A em B
+function match(A,B,cx,cy){
+  const K = 1.223*Math.cos(toGeo(cx,cy).lat*Math.PI/180), r = Math.round(26/K), P = []; let wet = 0;
+  for(let j=-r;j<=r;j+=2) for(let i=-r;i<=r;i+=2){
+    if(i*i+j*j > r*r) continue;
+    const x = Math.round(cx)+i, y = Math.round(cy)+j;
+    if(x<20 || y<20 || x>=RW-20 || y>=RH-20) continue;
+    const v = A[y*RW+x]; if(v) wet++; P.push(x,y,v);
+  }
+  const n = P.length/3; if(wet < 12) return null;
+  let ma = 0, sa = 0; for(let k=0;k<n;k++) ma += P[k*3+2]; ma /= n;
+  for(let k=0;k<n;k++) sa += (P[k*3+2]-ma)**2;
+  if(!sa) return null;
+  const score = (i,j) => { let s = 0, m = 0, z = 0; for(let k=0;k<n;k++){ const u = B[(P[k*3+1]+j)*RW+P[k*3]+i] || 0; s += u*(P[k*3+2]-ma); m += u; z += u*u; } const v = z-m*m/n; return v>0 ? s/Math.sqrt(sa*v) : 0; };
+  const lim = Math.round(18/K); let b = [0,0,0];
+  for(let j=-lim;j<=lim;j++) for(let i=-lim;i<=lim;i++){ if(i*i+j*j > lim*lim) continue; const c = score(i,j); if(c > b[0]) b = [c,i,j]; }
+  if(b[0] < .4 || b[0] > .9995 && !b[1] && !b[2]) return null; // sem encaixe, ou imagem repetida pelo radar
+  const sub = (p,a,q) => { const d = p-2*a+q; return d<0 ? Math.max(-.5,Math.min(.5,.5*(p-q)/d)) : 0; };
+  const i = b[1]+sub(score(b[1]-1,b[2]),b[0],score(b[1]+1,b[2])), j = b[2]+sub(score(b[1],b[2]-1),b[0],score(b[1],b[2]+1));
+  return {i,j,x:i*K,y:-j*K};
+}
+function matchBoth(A,B,x,y){ // só vale se a volta confirmar a ida
+  const f = match(A,B,x,y); if(!f) return null;
+  const b = match(B,A,x+f.i,y+f.j);
+  return b && Math.hypot(b.x+f.x,b.y+f.y) < 4 ? f : null;
+}
+function rainMotion(x,y){ // km por minuto
+  const [c,b,a] = frames; if(!a || a.t-b.t !== 6e5 || b.t-c.t !== 6e5) return null;
+  const p = matchBoth(a.a,b.a,x,y); if(!p) return null;
+  const q = matchBoth(b.a,c.a,x+p.i,y+p.j);
+  return q ? {x:-(p.x+q.x)/20, y:-(p.y+q.y)/20} : null;
+}
+function findRains(){
+  const f = frames[2];
+  if($("end").value){ rains = []; rainFor = 0; rainMsg = "Disponível só ao vivo."; return; }
+  if(!f) { rains = []; return; }
+  if(endT-f.t > 30*M){ rains = []; rainFor = 0; rainMsg = "Radar atrasado mais de 30 minutos: projeção pausada."; return; }
+  const key = f.t+windKey;
+  if(rainFor !== key){
+    rainFor = key; rains = [];
+    const bins = new Map();
+    for(let y=40;y<RH-40;y++) for(let x=40;x<RW-40;x++) if(f.a[y*RW+x] >= 10){ const k = (x>>4)+","+(y>>4), e = bins.get(k) || [0,0,0]; e[0]++; e[1]+=x; e[2]+=y; bins.set(k,e); }
+    const spots = [];
+    for(const e of [...bins.values()].sort((a,b) => b[0]-a[0])){
+      if(e[0] < 12 || spots.length >= 6) break;
+      const x = e[1]/e[0], y = e[2]/e[0], g = toGeo(x,y);
+      if(g.lat > -25.2 || g.lat < -30.3 || g.lon < -54.5 || g.lon > -47) continue;
+      if(spots.every(o => Math.hypot(o[0]-x,o[1]-y) > 26)) spots.push([x,y,g]);
+    }
+    for(const [x,y,g] of spots){
+      const r = rainMotion(x,y), w = windAt(g,f.t);
+      const v = r ? (w ? {x:.7*r.x+.3*w.x, y:.7*r.y+.3*w.y} : r) : null;
+      rains.push({...g,v,t:f.t});
+    }
+  }
+  for(const c of rains){ c.kmh = c.v ? Math.hypot(c.v.x,c.v.y)*60 : 0; c.o = c.v ? move(c,c.v,(endT-c.t)/M) : c; if(c.kmh < 5) c.v = null; }
+}
+setInterval(loadFrames,60000);
+
+/* ---------- radar de chuva (RainViewer, a cada 10 min, últimas 2 h) ---------- */
+let radarTiles = null, radarT = 0, radarRun = 0;
+function radarOff(){ if(radarTiles) radarTiles.remove(); radarTiles = null; radarT = 0; }
+async function loadRadar(){
+  const on = $("l-radar").checked, run = ++radarRun; $("radarBox").hidden = !on;
+  if(!on){ radarOff(); return; }
+  const target = $("end").value ? new Date($("end").value).getTime() : Date.now();
+  try{
+    const j = await (await get("https://api.rainviewer.com/public/weather-maps.json")).json();
+    if(run !== radarRun) return;
+    const f = j.radar.past.filter(f => f.time*1e3 <= target).pop();
+    if(!f || target-f.time*1e3 > 36e5){ radarOff(); $("radarTxt").textContent = $("end").value ? "O radar só guarda as últimas 2 horas" : "Radar sem imagem recente"; return; }
+    if(f.time*1e3 !== radarT){
+      const old = radarTiles, t = L.tileLayer(`${j.host}${f.path}/256/{z}/{x}/{y}/2/0_0.png`,{pane:"radar",opacity:.75,maxNativeZoom:7,maxZoom:14,crossOrigin:"anonymous",className:"radar"});
+      radarTiles = t; radarT = f.time*1e3;
+      const drop = () => { if(old) old.remove(); }; t.once("load",drop); setTimeout(drop,8000);
+      t.addTo(map);
+    }
+    const age = Math.round((target-radarT)/6e4);
+    $("radarTxt").textContent = `Radar das ${new Date(radarT).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}` + (age > 25 ? ` (atrasado ${age} min)` : "");
+  }catch(e){ if(run === radarRun){ console.warn("radar",e); $("radarTxt").textContent = radarT ? "Radar sem atualização; mostrando a última imagem" : "Não consegui carregar o radar. Tentando de novo em 1 minuto."; } }
+}
+$("l-radar").onchange = () => { store.set("radar",$("l-radar").checked ? "1" : ""); loadRadar(); };
+$("l-radar").checked = store.get("radar") === "1";
+setInterval(() => { if($("l-radar").checked && !$("end").value) loadRadar(); },60000);
+
+/* ---------- imagem ---------- */
+function picture(){
+  const box = $("map").getBoundingClientRect(), k = 2, W = Math.round(box.width), H = Math.round(box.height), narrow = W < 620;
+  const list = cells.slice(0,3).map((c,i) => `${i+1}. ${c.v ? `Indo para ${dirName(c.v)} a ${Math.round(c.kmh/5)*5} km/h` : "Quase parado ou sem rumo"} · ${place(c)}`);
+  const top = narrow ? 74 : 56, foot = 74 + list.length*20 + (narrow ? 72 : 0);
+  const rainOn = $("l-rain").checked && rains.length;
+  const c = document.createElement("canvas"); c.width = W*k; c.height = (top+H+foot)*k;
+  const x = c.getContext("2d"); x.scale(k,k);
+  x.fillStyle = "#0b1433"; x.fillRect(0,0,W,top+H+foot);
+  x.save(); x.beginPath(); x.rect(0,top,W,H); x.clip(); x.fillStyle = "#cfd6dc"; x.fillRect(0,top,W,H);
+  const put = el => { const r = el.getBoundingClientRect(); if(r.width) x.drawImage(el, r.left-box.left, r.top-box.top+top, r.width, r.height); };
+  x.filter = "saturate(.5) brightness(.96)";
+  document.querySelectorAll("#map .leaflet-tile-pane .leaflet-tile-loaded").forEach(put);
+  x.filter = "none";
+  x.globalAlpha = .75; document.querySelectorAll("#map .leaflet-radar-pane .leaflet-tile-loaded").forEach(put); x.globalAlpha = 1;
+  for(const q of [".leaflet-heat-pane img",".leaflet-overlay-pane canvas"]) document.querySelectorAll("#map "+q).forEach(put);
+  x.textAlign = "center"; x.textBaseline = "middle";
+  [...document.querySelectorAll("#map .rain"),...document.querySelectorAll("#map .num:not(.rain), #map .town")].forEach(el => {
+    const r = el.getBoundingClientRect(), cx = r.left+r.width/2-box.left, cy = r.top+r.height/2-box.top+top, num = el.classList.contains("num"), wet = el.classList.contains("rain");
+    x.beginPath(); x.arc(cx,cy,num ? 12.5 : 5,0,7); x.fillStyle = wet ? "#00607f" : num ? "#0b1433" : "#fff"; x.fill();
+    x.lineWidth = num ? 2 : 4; x.strokeStyle = num ? "#fff" : "#0b1433"; x.stroke();
+    if(num){ x.fillStyle = "#fff"; x.font = '700 14px "Red Hat Text",sans-serif'; x.fillText(el.textContent,cx,cy+1); }
+  });
+  x.restore();
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  const text = (t,px,py,font,col) => { x.font = font+' "Red Hat Text",system-ui,sans-serif'; x.fillStyle = col; x.fillText(t,px,py,W-px-10); };
+  const when = new Date(endT).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"});
+  text("MonitoraSC",14,narrow ? 32 : 36,"800 22px","#fff");
+  if(narrow) text("Dados até "+when,14,58,"500 15px","#aebade");
+  else { x.font = '500 15px "Red Hat Text",system-ui,sans-serif'; const t = "Dados até "+when; text(t,W-14-x.measureText(t).width,35,"500 15px","#aebade"); }
+  let y = top+H+24;
+  for(const l of list){ text(l,14,y,"500 14px","#fff"); y += 20; }
+  const keys = [...(radarT ? [["#0077aa","radar das "+new Date(radarT).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})]] : []),["#ff1fc7","raio"],["#ff8c00","rastro e projeção de 30 min"],["#19e619","projeção de 15 min"],...(rainOn ? [["#0086b3","chuva forte em 30 min"]] : [])]; let px = 14;
+  for(const [col,t] of keys){
+    x.font = '400 13px "Red Hat Text",system-ui,sans-serif'; const w = x.measureText(t).width;
+    if(px+w+20 > W){ px = 14; y += 18; }
+    x.fillStyle = col; x.fillRect(px,y-9,12,10); text(t,px+17,y,"400 13px","#aebade"); px += w+34;
+  }
+  y += 20;
+  if(narrow){ text("Não é alerta oficial. Em risco, siga a Defesa Civil (199).",14,y,"700 12px","#fff"); text("Raios: NOAA GOES-19 · Mapa: Esri · Vento: Open-Meteo"+(radarT || rainOn ? " · Radar: RainViewer" : ""),14,y+18,"400 12px","#aebade"); }
+  else text("Não é alerta oficial. Em risco, siga a Defesa Civil (199). · Raios: NOAA GOES-19 · Mapa: Esri · Vento: Open-Meteo"+(radarT || rainOn ? " · Radar: RainViewer" : ""),14,y,"400 12px","#aebade");
+  return new Promise((ok,no) => c.toBlob(b => b ? ok(b) : no(new Error("imagem vazia")),"image/png"));
+}
+const picName = () => { const d = new Date(endT); return `monitorasc-${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}-${pad(d.getHours())}h${pad(d.getMinutes())}.png`; };
+async function export_(share){
+  if(!endT){ $("pngTxt").textContent = "Espere os dados carregarem."; return; }
+  try{
+    const blob = await picture();
+    if(share) await navigator.share({files:[new File([blob],picName(),{type:"image/png"})]});
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = picName(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href),1e4); $("pngTxt").textContent = "Imagem salva: "+picName(); }
+  }catch(e){ if(e.name !== "AbortError"){ console.error(e); $("pngTxt").textContent = "Não consegui gerar a imagem: "+e.message; } }
+}
+$("png").onclick = () => export_(false);
+$("share").onclick = () => export_(true);
+try{ $("share").hidden = !navigator.canShare?.({files:[new File([""],"a.png",{type:"image/png"})]}); }catch{}
+
+/* ---------- controles ---------- */
+$("town").innerHTML = TOWNS.map(t => `<option>${t.name}</option>`).join("");
+$("town").value = store.get("town") || "Florianópolis";
+if(!town()) $("town").value = "Florianópolis";
+$("town").onchange = () => { store.set("town",$("town").value); const t = town(); map.panTo([t.lat,t.lon]); if(endT) draw(); };
+$("layers").onchange = () => { if(endT) draw(); };
+$("cells").onclick = e => {
+  const b = e.target.closest(".cell"); if(!b) return;
+  selected = +b.dataset.i; map.flyTo([cells[selected].lat,cells[selected].lon],9,{duration:.6}); panel(); selected = null;
+};
+$("rains").onclick = e => { const b = e.target.closest(".cell"), c = b && rains[+b.dataset.i]; if(c) map.flyTo([c.o.lat,c.o.lon],9,{duration:.6}); };
+$("copyScore").onclick = async () => {
+  const t = scoreText();
+  try{ if(t) await navigator.clipboard.writeText(t); $("copyTxt").textContent = t ? "Placar copiado. É só colar no chat." : "Ainda não há casos para copiar."; }
+  catch{ $("copyTxt").textContent = t; }
+};
+showScore();
+$("win").onchange = load;
+$("go").onclick = () => { load(); loadRadar(); };
+$("now").onclick = () => { $("end").value = ""; rainMsg = "Buscando o radar…"; load(); loadRadar(); loadFrames(); };
+new ResizeObserver(() => map.invalidateSize()).observe($("map"));
+setInterval(() => { if(!$("end").value) load(); }, 30000);
+setInterval(() => { if(!busy) tick(); }, 1000);
+document.addEventListener("visibilitychange", () => { if(!document.hidden && !$("end").value) load(); });
+loadFrames();
+loadRadar();
+load();
+</script>
+</body>
+</html>
