@@ -16,7 +16,12 @@ body{display:grid;grid-template-columns:minmax(0,1fr) 370px;background:var(--bg)
 h1,h2,.big{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:800;line-height:1.1;margin:0}
 h1{font-size:25px}h2{font-size:17px;margin:22px 0 8px}
 p{margin:4px 0}.dim{color:var(--dim)}
+#mapBox{position:relative;height:100%}
 #map{height:100%;background:#cfd6dc}
+#base{position:absolute;top:10px;right:10px;z-index:900;display:flex;gap:2px;padding:3px;background:#0b1433;border-radius:10px;box-shadow:0 1px 5px #0006}
+#base button{background:none;font-size:14px;padding:6px 10px;min-height:40px}
+#base button[aria-pressed=true]{background:var(--cy);color:#06202a;font-weight:700}
+.chips label:has(:disabled){opacity:.5;cursor:default}
 .base{filter:saturate(.5) brightness(.96)}
 aside{overflow-y:auto;padding:18px}
 #live{display:flex;align-items:center;gap:8px;margin-top:8px;font-weight:500}
@@ -44,12 +49,15 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:700;padding:8px 0}
 .num{position:absolute;transform:translate(-50%,-50%);width:27px;height:27px;border-radius:50%;background:#0b1433;color:#fff;border:2px solid #fff;font:700 14px/23px "Red Hat Text",sans-serif;text-align:center}
 .num.rain{background:#00607f}
 .town{position:absolute;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:#fff;border:4px solid #0b1433}
-@media(max-width:760px){html,body{height:auto}body{display:block}#map{height:58vh}}
+@media(max-width:760px){html,body{height:auto}body{display:block}#mapBox{height:58vh}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
-<div id="map"></div>
+<div id="mapBox">
+  <div id="map"></div>
+  <div id="base" role="group" aria-label="Fundo do mapa"><button data-m="mancha">Mancha</button><button data-m="radar">Radar</button><button data-m="ambos">Os dois</button><button data-m="nenhum">Nenhum</button></div>
+</div>
 <aside>
   <h1>MonitoraSC</h1>
   <p class="dim">Raios e chuva ao vivo em Santa Catarina. Projeto independente, sem ligação com a Defesa Civil.</p>
@@ -76,12 +84,12 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:700;padding:8px 0}
   <h2>Mostrar no mapa</h2>
   <div class="chips" id="layers">
     <label><input type="checkbox" id="l-bolt" checked>Raios</label>
-    <label><input type="checkbox" id="l-heat" checked>Mancha</label>
     <label><input type="checkbox" id="l-trail" checked>Rastro</label>
     <label><input type="checkbox" id="l-proj" checked>Projeção dos raios</label>
     <label><input type="checkbox" id="l-rain" checked>Projeção da chuva</label>
-    <label><input type="checkbox" id="l-radar">Radar de chuva</label>
   </div>
+  <input type="checkbox" id="l-heat" hidden checked><input type="checkbox" id="l-radar" hidden>
+  <p class="dim">Mancha e radar: escolha nos botões sobre o mapa. A projeção da chuva aparece com o radar ligado.</p>
   <div id="radarBox" class="box" hidden>
     <b id="radarTxt" role="status">Buscando radar…</b>
     <svg viewBox="0 0 300 14" preserveAspectRatio="none" style="width:100%;height:14px;margin-top:8px;display:block;border-radius:4px" aria-hidden="true"><defs><linearGradient id="rg"><stop offset="0" stop-color="#88ddee"/><stop offset=".3" stop-color="#0077aa"/><stop offset=".5" stop-color="#004460"/><stop offset=".52" stop-color="#ffee00"/><stop offset=".75" stop-color="#ff8c00"/><stop offset="1" stop-color="#c10000"/></linearGradient></defs><rect width="300" height="14" fill="url(#rg)"/></svg>
@@ -416,7 +424,7 @@ function heatmap(){
     for(let q=0;q<4;q++) img.data[i*4+q] = a[q+1]+(b[q+1]-a[q+1])*f;
   }
   ctx.putImageData(img,0,0);
-  L.imageOverlay(c.toDataURL(),[[BOX.s,BOX.w],[BOX.n,BOX.e]],{pane:"heat"}).addTo(layer);
+  L.imageOverlay(c.toDataURL(),[[BOX.s,BOX.w],[BOX.n,BOX.e]],{pane:"heat",opacity:$("l-radar").checked ? .35 : 1}).addTo(layer);
 }
 const mark = (p,cls,txt) => L.marker([p.lat,p.lon],{icon:L.divIcon({className:"",iconSize:[0,0],html:`<div class="${cls}">${txt}</div>`}),interactive:false,zIndexOffset:cls.includes("rain") ? -1000 : 0}).addTo(layer);
 function draw(){
@@ -441,7 +449,7 @@ function draw(){
     }
     mark(c.o || c,"num",i+1);
   });
-  if($("l-rain").checked) rains.forEach((c,i) => {
+  if($("l-rain").checked && $("l-radar").checked) rains.forEach((c,i) => {
     if(c.v){
       const sp = Math.hypot(c.v.x,c.v.y), ux = c.v.x/sp, uy = c.v.y/sp;
       const at = (k,side) => [c.o.lat+(uy*k+ux*side)/KY, c.o.lon+(ux*k-uy*side)/kx(c.o.lat)];
@@ -598,8 +606,15 @@ async function loadRadar(){
     $("radarTxt").textContent = `Radar das ${new Date(radarT).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}` + (age > 25 ? ` (atrasado ${age} min)` : "");
   }catch(e){ if(run === radarRun){ console.warn("radar",e); $("radarTxt").textContent = radarT ? "Radar sem atualização; mostrando a última imagem" : "Não consegui carregar o radar. Tentando de novo em 1 minuto."; } }
 }
-$("l-radar").onchange = () => { store.set("radar",$("l-radar").checked ? "1" : ""); loadRadar(); };
-$("l-radar").checked = store.get("radar") === "1";
+function setBase(mode){
+  if(!["mancha","radar","ambos","nenhum"].includes(mode)) mode = "ambos";
+  $("l-heat").checked = mode === "mancha" || mode === "ambos";
+  $("l-radar").checked = mode === "radar" || mode === "ambos";
+  $("l-rain").disabled = !$("l-radar").checked;
+  document.querySelectorAll("#base button").forEach(b => b.setAttribute("aria-pressed",b.dataset.m === mode));
+}
+$("base").onclick = e => { const b = e.target.closest("button"); if(!b) return; setBase(b.dataset.m); store.set("fundo",b.dataset.m); loadRadar(); if(endT) draw(); };
+setBase(store.get("fundo"));
 setInterval(() => { if($("l-radar").checked && !$("end").value) loadRadar(); },60000);
 
 /* ---------- imagem ---------- */
@@ -607,7 +622,7 @@ function picture(){
   const box = $("map").getBoundingClientRect(), k = 2, W = Math.round(box.width), H = Math.round(box.height), narrow = W < 620;
   const list = cells.slice(0,3).map((c,i) => `${i+1}. ${c.v ? `Indo para ${dirName(c.v)} a ${Math.round(c.kmh/5)*5} km/h` : "Quase parado ou sem rumo"} · ${place(c)}`);
   const top = narrow ? 74 : 56, foot = 74 + list.length*20 + (narrow ? 72 : 0);
-  const rainOn = $("l-rain").checked && rains.length;
+  const rainOn = $("l-rain").checked && $("l-radar").checked && rains.length;
   const c = document.createElement("canvas"); c.width = W*k; c.height = (top+H+foot)*k;
   const x = c.getContext("2d"); x.scale(k,k);
   x.fillStyle = "#0b1433"; x.fillRect(0,0,W,top+H+foot);
@@ -617,7 +632,8 @@ function picture(){
   document.querySelectorAll("#map .leaflet-tile-pane .leaflet-tile-loaded").forEach(put);
   x.filter = "none";
   x.globalAlpha = .75; document.querySelectorAll("#map .leaflet-radar-pane .leaflet-tile-loaded").forEach(put); x.globalAlpha = 1;
-  for(const q of [".leaflet-heat-pane img",".leaflet-overlay-pane canvas"]) document.querySelectorAll("#map "+q).forEach(put);
+  for(const q of [".leaflet-heat-pane img",".leaflet-overlay-pane canvas"]) document.querySelectorAll("#map "+q).forEach(el => { x.globalAlpha = el.tagName === "IMG" && el.style.opacity ? +el.style.opacity : 1; put(el); });
+  x.globalAlpha = 1;
   x.textAlign = "center"; x.textBaseline = "middle";
   [...document.querySelectorAll("#map .rain"),...document.querySelectorAll("#map .num:not(.rain), #map .town")].forEach(el => {
     const r = el.getBoundingClientRect(), cx = r.left+r.width/2-box.left, cy = r.top+r.height/2-box.top+top, num = el.classList.contains("num"), wet = el.classList.contains("rain");
