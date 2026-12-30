@@ -23,7 +23,10 @@ p{margin:4px 0}.dim{color:var(--dim)}
 #base button[aria-pressed=true]{background:var(--cy);color:#06202a;font-weight:700}
 .chips label:has(:disabled){opacity:.5;cursor:default}
 .base{filter:saturate(.5) brightness(.96)}
-.shade{mix-blend-mode:multiply}
+.sat{filter:brightness(.62) saturate(.85)}
+.city,.uf{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font:500 12.5px "Red Hat Text",system-ui,sans-serif;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
+.city{transform:translate(-50%,8px)}
+.uf{font-size:15px;letter-spacing:.04em;opacity:.8}
 aside{overflow-y:auto;padding:18px}
 #live{display:flex;align-items:center;gap:8px;margin-top:8px;font-weight:500}
 #live i{width:10px;height:10px;border-radius:50%;background:var(--cy);flex:none}
@@ -90,7 +93,7 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:700;padding:8px 0}
     <label><input type="checkbox" id="l-rain" checked>Projeção da chuva</label>
   </div>
   <input type="checkbox" id="l-heat" hidden checked><input type="checkbox" id="l-radar" hidden>
-  <p style="margin-top:10px"><label for="mapType">Tipo de mapa</label><select id="mapType"><option value="relevo">Relevo</option><option value="claro">Claro</option></select></p>
+  <p style="margin-top:10px"><label for="mapType">Tipo de mapa</label><select id="mapType"><option value="satelite">Satélite com divisas</option><option value="claro">Claro</option></select></p>
   <p class="dim">Mancha e radar: escolha nos botões sobre o mapa. A projeção da chuva aparece com o radar ligado.</p>
   <div id="radarBox" class="box" hidden>
     <b id="radarTxt" role="status">Buscando radar…</b>
@@ -146,21 +149,48 @@ const store = { get(k){ try{ return localStorage.getItem("raios-"+k); }catch{ re
 const map = L.map("map",{preferCanvas:true,zoomControl:false}).setView([-27.8,-49.4],8);
 L.control.zoom({zoomInTitle:"Aproximar",zoomOutTitle:"Afastar"}).addTo(map);
 L.control.scale({imperial:false}).addTo(map);
-const esri = (name,o) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${name}/MapServer/tile/{z}/{y}/{x}`,{attribution:"Mapa: Esri · Raios: NOAA GOES-19",maxZoom:14,crossOrigin:"anonymous",...o});
+const esri = (name,o) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${name}/MapServer/tile/{z}/{y}/{x}`,{attribution:"Mapa: Esri, IBGE · Raios: NOAA GOES-19",maxZoom:14,crossOrigin:"anonymous",...o});
+map.createPane("borders").style.zIndex = 345;
+map.createPane("names").style.zIndex = 550;
+for(const n of ["borders","names"]) map.getPane(n).style.pointerEvents = "none";
+const borders = L.layerGroup(), names = L.layerGroup();
 const MAPS = {
-  relevo:L.layerGroup([
-    esri("World_Physical_Map",{maxNativeZoom:8,zIndex:1}),
-    esri("Elevation/World_Hillshade",{maxNativeZoom:13,zIndex:2,opacity:.75,className:"shade"}),
-    esri("Reference/World_Boundaries_and_Places",{maxNativeZoom:13,zIndex:3})]),
+  satelite:L.layerGroup([esri("World_Imagery",{zIndex:1,className:"sat"}),borders,names]),
   claro:L.layerGroup([esri("World_Topo_Map",{zIndex:1,className:"base"})])
 };
+let bordersOk = false;
+async function loadBorders(){ // divisas oficiais do IBGE
+  if(bordersOk) return;
+  bordersOk = true;
+  const url = (area,quality,split) => `https://servicodados.ibge.gov.br/api/v3/malhas/${area}?formato=application/vnd.geo%2Bjson&qualidade=${quality}&intrarregiao=${split}`;
+  const pen = L.canvas({pane:"borders",padding:.2});
+  const add = async (u,style) => {
+    const j = await (await get(u)).json();
+    return L.geoJSON(j,{pane:"borders",renderer:pen,interactive:false,style:{fill:false,...style}}).addTo(borders);
+  };
+  const thin = {color:"#c3cad6",weight:.8,opacity:.55};
+  const done = await Promise.allSettled([
+    add(url("estados/42","intermediaria","municipio"),thin), add(url("estados/43","minima","municipio"),thin), add(url("estados/41","minima","municipio"),thin),
+    add(url("regioes/4","intermediaria","UF"),{color:"#fff",weight:2.8,opacity:.95})]);
+  if(done[3].status === "fulfilled") done[3].value.bringToFront();
+  if(done.some(d => d.status === "rejected")){ console.warn("divisas",done); setTimeout(() => { borders.clearLayers(); bordersOk = false; if($("mapType").value === "satelite") loadBorders(); },60000); }
+}
+const BIG = ["Florianópolis","Joinville","Blumenau","Chapecó","Lages","Criciúma","Curitiba","Porto Alegre"];
+const MID = ["Itajaí","Rio do Sul","Caçador","Joaçaba","São Joaquim","Tubarão","Mafra","São Miguel do Oeste","Caxias do Sul","Passo Fundo","Torres","Curitibanos"];
+function showNames(){
+  const z = map.getZoom(), put = (lat,lon,cls,txt) => L.marker([lat,lon],{pane:"names",interactive:false,keyboard:false,icon:L.divIcon({className:"",iconSize:[0,0],html:`<div class="${cls}">${txt}</div>`})}).addTo(names);
+  names.clearLayers();
+  if(z <= 9) put(-27.02,-50.15,"uf","SANTA CATARINA");
+  for(const t of TOWNS) if(z >= 10 || BIG.includes(t.name) && z >= 7 || MID.includes(t.name) && z >= 8) put(t.lat,t.lon,"city",t.name);
+}
+map.on("zoomend",showNames); showNames();
 function setMap(name){
-  if(!MAPS[name]) name = "relevo";
+  if(!MAPS[name]) name = "satelite";
   $("mapType").value = name;
   for(const k in MAPS) k === name ? MAPS[k].addTo(map) : MAPS[k].remove();
+  if(name === "satelite") loadBorders();
 }
-setMap(store.get("mapa"));
-$("mapType").onchange = () => { store.set("mapa",$("mapType").value); setMap($("mapType").value); };
+$("mapType").onchange = () => { store.set("mapa",$("mapType").value); setMap($("mapType").value); if(endT) draw(); };
 map.createPane("heat").style.zIndex = 350;
 map.createPane("radar").style.zIndex = 340;
 const layer = L.layerGroup().addTo(map);
@@ -449,7 +479,7 @@ function draw(){
   if($("l-heat").checked) heatmap();
   if($("l-bolt").checked) for(const p of flashes.filter(p => p.t >= endT-$("win").value*6e4).sort((a,b)=>a.t-b.t)){
     const age = (endT-p.t)/6e4;
-    new Bolt([p.lat,p.lon],{radius:6,fillColor:age<10?"#ff1fc7":"#9b2f8f",fillOpacity:age<5?1:age<10?.8:age<20?.45:.25,interactive:false}).addTo(layer);
+    new Bolt([p.lat,p.lon],{radius:6,fillColor:age<10?"#ff1fc7":$("mapType").value==="satelite"?"#e58adb":"#9b2f8f",fillOpacity:age<5?1:age<10?.8:age<20?.5:.3,interactive:false}).addTo(layer);
   }
   const line = (pts,o) => L.polyline(pts,{interactive:false,opacity:1,...o}).addTo(layer);
   cells.forEach((c,i) => {
@@ -645,16 +675,22 @@ function picture(){
   x.save(); x.beginPath(); x.rect(0,top,W,H); x.clip(); x.fillStyle = "#cfd6dc"; x.fillRect(0,top,W,H);
   const put = el => { const r = el.getBoundingClientRect(); if(r.width) x.drawImage(el, r.left-box.left, r.top-box.top+top, r.width, r.height); };
   for(const l of [...document.querySelectorAll("#map .leaflet-tile-pane > .leaflet-layer")].sort((a,b) => a.style.zIndex-b.style.zIndex)){
-    x.filter = l.classList.contains("base") ? "saturate(.5) brightness(.96)" : "none";
-    x.globalCompositeOperation = l.classList.contains("shade") ? "multiply" : "source-over";
+    x.filter = l.classList.contains("base") ? "saturate(.5) brightness(.96)" : l.classList.contains("sat") ? "brightness(.62) saturate(.85)" : "none";
     x.globalAlpha = l.style.opacity ? +l.style.opacity : 1;
     l.querySelectorAll(".leaflet-tile-loaded").forEach(put);
   }
-  x.filter = "none"; x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  x.filter = "none"; x.globalAlpha = 1;
   x.globalAlpha = .75; document.querySelectorAll("#map .leaflet-radar-pane .leaflet-tile-loaded").forEach(put); x.globalAlpha = 1;
-  for(const q of [".leaflet-heat-pane img",".leaflet-overlay-pane canvas"]) document.querySelectorAll("#map "+q).forEach(el => { x.globalAlpha = el.tagName === "IMG" && el.style.opacity ? +el.style.opacity : 1; put(el); });
+  for(const q of [".leaflet-borders-pane canvas",".leaflet-heat-pane img",".leaflet-overlay-pane canvas"]) document.querySelectorAll("#map "+q).forEach(el => { x.globalAlpha = el.tagName === "IMG" && el.style.opacity ? +el.style.opacity : 1; put(el); });
   x.globalAlpha = 1;
   x.textAlign = "center"; x.textBaseline = "middle";
+  document.querySelectorAll("#map .city, #map .uf").forEach(el => {
+    const r = el.getBoundingClientRect(), cx = r.left+r.width/2-box.left, cy = r.top+r.height/2-box.top+top, uf = el.className === "uf";
+    x.font = `500 ${uf ? 15 : 12.5}px "Red Hat Text",system-ui,sans-serif`; x.globalAlpha = uf ? .8 : 1;
+    x.lineWidth = 3; x.lineJoin = "round"; x.strokeStyle = "#000b"; x.strokeText(el.textContent,cx,cy);
+    x.fillStyle = "#fff"; x.fillText(el.textContent,cx,cy);
+  });
+  x.globalAlpha = 1;
   [...document.querySelectorAll("#map .rain"),...document.querySelectorAll("#map .num:not(.rain), #map .town")].forEach(el => {
     const r = el.getBoundingClientRect(), cx = r.left+r.width/2-box.left, cy = r.top+r.height/2-box.top+top, num = el.classList.contains("num"), wet = el.classList.contains("rain");
     x.beginPath(); x.arc(cx,cy,num ? 12.5 : 5,0,7); x.fillStyle = wet ? "#00607f" : num ? "#0b1433" : "#fff"; x.fill();
@@ -677,8 +713,8 @@ function picture(){
     x.fillStyle = col; x.fillRect(px,y-9,12,10); text(t,px+17,y,"400 13px","#aebade"); px += w+34;
   }
   y += 20;
-  if(narrow){ text("Não é alerta oficial. Em risco, siga a Defesa Civil (199).",14,y,"700 12px","#fff"); text("Raios: NOAA GOES-19 · Mapa: Esri · Vento: Open-Meteo"+(radarT || rainOn ? " · Radar: RainViewer" : ""),14,y+18,"400 12px","#aebade"); }
-  else text("Não é alerta oficial. Em risco, siga a Defesa Civil (199). · Raios: NOAA GOES-19 · Mapa: Esri · Vento: Open-Meteo"+(radarT || rainOn ? " · Radar: RainViewer" : ""),14,y,"400 12px","#aebade");
+  if(narrow){ text("Não é alerta oficial. Em risco, siga a Defesa Civil (199).",14,y,"700 12px","#fff"); text("Raios: NOAA GOES-19 · Mapa: Esri, IBGE · Vento: Open-Meteo"+(radarT || rainOn ? " · Radar: RainViewer" : ""),14,y+18,"400 12px","#aebade"); }
+  else text("Não é alerta oficial. Em risco, siga a Defesa Civil (199). · Raios: NOAA GOES-19 · Mapa: Esri, IBGE · Vento: Open-Meteo"+(radarT || rainOn ? " · Radar: RainViewer" : ""),14,y,"400 12px","#aebade");
   return new Promise((ok,no) => c.toBlob(b => b ? ok(b) : no(new Error("imagem vazia")),"image/png"));
 }
 const picName = () => { const d = new Date(endT); return `monitorasc-${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}-${pad(d.getHours())}h${pad(d.getMinutes())}.png`; };
@@ -718,6 +754,7 @@ new ResizeObserver(() => map.invalidateSize()).observe($("map"));
 setInterval(() => { if(!$("end").value) load(); }, 30000);
 setInterval(() => { if(!busy) tick(); }, 1000);
 document.addEventListener("visibilitychange", () => { if(!document.hidden && !$("end").value) load(); });
+setMap(store.get("mapa"));
 loadFrames();
 loadRadar();
 load();

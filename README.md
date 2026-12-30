@@ -10,6 +10,6 @@ Site: https://denovaes1919-hub.github.io/monitorasc/
 - Raios: satélite GOES-19, sensor GLM (NOAA)
 - Vento: Open-Meteo
 - Radar: RainViewer (uso pessoal, educacional ou comunitário pequeno)
-- Mapa: Esri
+- Mapa: Esri (satélite) e IBGE (divisas)
 
 A página é um único arquivo, `index.html`, e busca os dados direto no navegador de quem abre.
