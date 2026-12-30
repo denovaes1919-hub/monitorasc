@@ -23,6 +23,7 @@ p{margin:4px 0}.dim{color:var(--dim)}
 #base button[aria-pressed=true]{background:var(--cy);color:#06202a;font-weight:700}
 .chips label:has(:disabled){opacity:.5;cursor:default}
 .base{filter:saturate(.5) brightness(.96)}
+.shade{mix-blend-mode:multiply}
 aside{overflow-y:auto;padding:18px}
 #live{display:flex;align-items:center;gap:8px;margin-top:8px;font-weight:500}
 #live i{width:10px;height:10px;border-radius:50%;background:var(--cy);flex:none}
@@ -89,6 +90,7 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:700;padding:8px 0}
     <label><input type="checkbox" id="l-rain" checked>Projeção da chuva</label>
   </div>
   <input type="checkbox" id="l-heat" hidden checked><input type="checkbox" id="l-radar" hidden>
+  <p style="margin-top:10px"><label for="mapType">Tipo de mapa</label><select id="mapType"><option value="relevo">Relevo</option><option value="claro">Claro</option></select></p>
   <p class="dim">Mancha e radar: escolha nos botões sobre o mapa. A projeção da chuva aparece com o radar ligado.</p>
   <div id="radarBox" class="box" hidden>
     <b id="radarTxt" role="status">Buscando radar…</b>
@@ -144,7 +146,21 @@ const store = { get(k){ try{ return localStorage.getItem("raios-"+k); }catch{ re
 const map = L.map("map",{preferCanvas:true,zoomControl:false}).setView([-27.8,-49.4],8);
 L.control.zoom({zoomInTitle:"Aproximar",zoomOutTitle:"Afastar"}).addTo(map);
 L.control.scale({imperial:false}).addTo(map);
-L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",{attribution:"Mapa: Esri · Raios: NOAA GOES-19",maxZoom:14,className:"base",crossOrigin:"anonymous"}).addTo(map);
+const esri = (name,o) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${name}/MapServer/tile/{z}/{y}/{x}`,{attribution:"Mapa: Esri · Raios: NOAA GOES-19",maxZoom:14,crossOrigin:"anonymous",...o});
+const MAPS = {
+  relevo:L.layerGroup([
+    esri("World_Physical_Map",{maxNativeZoom:8,zIndex:1}),
+    esri("Elevation/World_Hillshade",{maxNativeZoom:13,zIndex:2,opacity:.75,className:"shade"}),
+    esri("Reference/World_Boundaries_and_Places",{maxNativeZoom:13,zIndex:3})]),
+  claro:L.layerGroup([esri("World_Topo_Map",{zIndex:1,className:"base"})])
+};
+function setMap(name){
+  if(!MAPS[name]) name = "relevo";
+  $("mapType").value = name;
+  for(const k in MAPS) k === name ? MAPS[k].addTo(map) : MAPS[k].remove();
+}
+setMap(store.get("mapa"));
+$("mapType").onchange = () => { store.set("mapa",$("mapType").value); setMap($("mapType").value); };
 map.createPane("heat").style.zIndex = 350;
 map.createPane("radar").style.zIndex = 340;
 const layer = L.layerGroup().addTo(map);
@@ -628,9 +644,13 @@ function picture(){
   x.fillStyle = "#0b1433"; x.fillRect(0,0,W,top+H+foot);
   x.save(); x.beginPath(); x.rect(0,top,W,H); x.clip(); x.fillStyle = "#cfd6dc"; x.fillRect(0,top,W,H);
   const put = el => { const r = el.getBoundingClientRect(); if(r.width) x.drawImage(el, r.left-box.left, r.top-box.top+top, r.width, r.height); };
-  x.filter = "saturate(.5) brightness(.96)";
-  document.querySelectorAll("#map .leaflet-tile-pane .leaflet-tile-loaded").forEach(put);
-  x.filter = "none";
+  for(const l of [...document.querySelectorAll("#map .leaflet-tile-pane > .leaflet-layer")].sort((a,b) => a.style.zIndex-b.style.zIndex)){
+    x.filter = l.classList.contains("base") ? "saturate(.5) brightness(.96)" : "none";
+    x.globalCompositeOperation = l.classList.contains("shade") ? "multiply" : "source-over";
+    x.globalAlpha = l.style.opacity ? +l.style.opacity : 1;
+    l.querySelectorAll(".leaflet-tile-loaded").forEach(put);
+  }
+  x.filter = "none"; x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
   x.globalAlpha = .75; document.querySelectorAll("#map .leaflet-radar-pane .leaflet-tile-loaded").forEach(put); x.globalAlpha = 1;
   for(const q of [".leaflet-heat-pane img",".leaflet-overlay-pane canvas"]) document.querySelectorAll("#map "+q).forEach(el => { x.globalAlpha = el.tagName === "IMG" && el.style.opacity ? +el.style.opacity : 1; put(el); });
   x.globalAlpha = 1;
